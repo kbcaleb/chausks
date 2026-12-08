@@ -1,0 +1,83 @@
+#cloud-config
+autoinstall:
+  version: 1
+
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+
+  source:
+    id: ubuntu-server
+    search_drivers: false
+
+  network:
+    version: 2
+    ethernets:
+      wired:
+        match:
+          name: "e*"
+        dhcp4: true
+        dhcp4-overrides:
+          use-hostname: false
+        optional: true
+
+  storage:
+    layout:
+      name: direct
+      match:
+        path: /dev/nvme0n1
+
+  ssh:
+    install-server: true
+    allow-pw: false
+
+  packages: []
+  snaps: []
+  drivers:
+    install: false
+  oem:
+    install: false
+
+  user-data:
+    preserve_hostname: true
+    manage_etc_hosts: false
+    disable_root: true
+    ssh_pwauth: false
+    users:
+      - name: admin
+        primary_group: users
+        no_user_group: true
+        groups: [adm, sudo]
+        shell: /bin/bash
+        lock_passwd: true
+        sudo: "ALL=(ALL) NOPASSWD:ALL"
+        ssh_authorized_keys:
+          - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHhIYmAAHCt0ZH8afNC37JbVUSp6bmh3sJu6Kzm4uaQ+ CSC2627"
+
+  late-commands:
+    - |
+      python3 - <<'PY'
+      from pathlib import Path
+      import uuid
+
+      hostname = "node-" + uuid.uuid4().hex[:12]
+      Path("/target/etc/hostname").write_text(hostname + "\n")
+      hosts = Path("/target/etc/hosts")
+      text = hosts.read_text() if hosts.exists() else (
+          "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n"
+      )
+      lines = [line for line in text.splitlines()
+               if not line.split() or line.split()[0] != "127.0.1.1"]
+      hosts.write_text("\n".join(lines) + "\n127.0.1.1 " + hostname + "\n")
+      PY
+    - curtin in-target --target=/target -- passwd --lock root
+    - |
+      install -d -m 0755 /target/etc/ssh/sshd_config.d
+      printf '%s\n' \
+        'PermitRootLogin no' \
+        'PasswordAuthentication no' \
+        'KbdInteractiveAuthentication no' \
+        > /target/etc/ssh/sshd_config.d/00-chausks.conf
+
+  updates: security
+  shutdown: poweroff
